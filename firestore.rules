@@ -1,0 +1,140 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidOfficeSettings(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'officeName', 'officeAddress',
+          'dispatchPrefix', 'receiptPrefix', 'srPrefix',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'officeName', 'officeAddress',
+          'dispatchPrefix', 'receiptPrefix', 'srPrefix',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.officeName is string && data.officeName.size() >= 1 && data.officeName.size() <= 200
+        && data.officeAddress is string && data.officeAddress.size() <= 300
+        && data.dispatchPrefix is string && data.dispatchPrefix.size() >= 1 && data.dispatchPrefix.size() <= 20
+        && data.receiptPrefix is string && data.receiptPrefix.size() >= 1 && data.receiptPrefix.size() <= 20
+        && data.srPrefix is string && data.srPrefix.size() >= 1 && data.srPrefix.size() <= 20
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRegisterEntry(data, entryId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'registerType', 'financialYear',
+          'seqNumber', 'autoNumber', 'entryDate', 'partyName',
+          'subject', 'assignedTo', 'dispatchMode', 'letterRefNo',
+          'remarks', 'receivedStatus', 'receivedBy', 'receivedAt',
+          'signatureDataUrl', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'registerType', 'financialYear',
+          'seqNumber', 'autoNumber', 'entryDate', 'partyName',
+          'subject', 'assignedTo', 'dispatchMode', 'letterRefNo',
+          'remarks', 'receivedStatus', 'receivedBy', 'receivedAt',
+          'signatureDataUrl', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == entryId && isValidId(data.id)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.registerType is string && (data.registerType == 'dispatch' || data.registerType == 'receipt' || data.registerType == 'sr')
+        && data.financialYear is string && data.financialYear.size() >= 4 && data.financialYear.size() <= 20
+        && data.seqNumber is int && data.seqNumber >= 1 && data.seqNumber <= 1000000
+        && data.autoNumber is string && data.autoNumber.size() >= 1 && data.autoNumber.size() <= 60
+        && data.entryDate is string && data.entryDate.size() == 10 && data.entryDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.partyName is string && data.partyName.size() >= 1 && data.partyName.size() <= 240
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 400
+        && data.assignedTo is string && data.assignedTo.size() <= 200
+        && data.dispatchMode is string && data.dispatchMode.size() >= 1 && data.dispatchMode.size() <= 60
+        && data.letterRefNo is string && data.letterRefNo.size() <= 80
+        && data.remarks is string && data.remarks.size() <= 300
+        && data.receivedStatus is string && (data.receivedStatus == 'na' || data.receivedStatus == 'pending' || data.receivedStatus == 'received')
+        && data.receivedBy is string && data.receivedBy.size() <= 120
+        && data.receivedAt is string && data.receivedAt.size() <= 40
+        && data.signatureDataUrl is string && data.signatureDataUrl.size() <= 180000
+        && (data.signatureDataUrl.size() == 0 || data.signatureDataUrl.matches('^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$'))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /officeSettings/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if isVerified() && existing().uid == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidOfficeSettings(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidOfficeSettings(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'officeName', 'officeAddress', 'dispatchPrefix', 'receiptPrefix', 'srPrefix', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /registerEntries/{entryId} {
+      allow get: if isVerified() && isValidId(entryId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerified() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(entryId)
+        && isValidRegisterEntry(incoming(), entryId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(entryId)
+        && isValidRegisterEntry(incoming(), entryId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'registerType', 'financialYear', 'seqNumber', 'autoNumber',
+          'entryDate', 'partyName', 'subject', 'assignedTo',
+          'dispatchMode', 'letterRefNo', 'remarks',
+          'receivedStatus', 'receivedBy', 'receivedAt', 'signatureDataUrl', 'updatedAt'
+        ]);
+      allow delete: if isVerified()
+        && isValidId(entryId)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

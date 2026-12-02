@@ -1,0 +1,190 @@
+{
+  "entities": {
+    "OfficeSettings": {
+      "title": "OfficeSettings",
+      "description": "Office header, address, and auto-numbering prefix preferences per user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "officeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "officeAddress": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "dispatchPrefix": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "receiptPrefix": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "srPrefix": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "officeName",
+        "officeAddress",
+        "dispatchPrefix",
+        "receiptPrefix",
+        "srPrefix",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RegisterEntry": {
+      "title": "RegisterEntry",
+      "description": "Dispatch, Receipt, or SR Register entry with financial year auto-numbering and touchscreen receiving signature.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "registerType": {
+          "type": "string",
+          "enum": ["dispatch", "receipt", "sr"]
+        },
+        "financialYear": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "seqNumber": {
+          "type": "integer"
+        },
+        "autoNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "entryDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "partyName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "assignedTo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "dispatchMode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "letterRefNo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "remarks": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "receivedStatus": {
+          "type": "string",
+          "enum": ["na", "pending", "received"]
+        },
+        "receivedBy": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "receivedAt": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "signatureDataUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 180000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "registerType",
+        "financialYear",
+        "seqNumber",
+        "autoNumber",
+        "entryDate",
+        "partyName",
+        "subject",
+        "assignedTo",
+        "dispatchMode",
+        "letterRefNo",
+        "remarks",
+        "receivedStatus",
+        "receivedBy",
+        "receivedAt",
+        "signatureDataUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/officeSettings/{userId}": {
+      "schema": { "$ref": "#/entities/OfficeSettings" },
+      "description": "User-owned office header and numbering prefix settings."
+    },
+    "/registerEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/RegisterEntry" },
+      "description": "Dispatch, Receipt, and SR Register entries owned by authenticated user."
+    }
+  }
+}

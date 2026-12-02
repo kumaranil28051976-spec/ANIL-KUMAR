@@ -1,0 +1,6 @@
+{
+  "name": "GP Baheri Fund Management System",
+  "description": "Official bilingual fund register and financial ledger system for Government Polytechnic Baheri, Bareilly with per-employee institution customization, PDF/Print statements, Excel exports, and Principal oversight.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
