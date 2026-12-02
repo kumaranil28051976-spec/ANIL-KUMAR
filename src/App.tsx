@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
+  Building2,
   FileText,
   Inbox,
   Languages,
+  LogOut,
+  Pencil,
   Plus,
   Printer,
   Send,
@@ -11,6 +14,7 @@ import {
 } from 'lucide-react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import { auth, googleProvider } from './firebase';
+import { AuthScreen } from './components/AuthScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { EntryModal } from './components/EntryModal';
 import { OfficeSettingsModal } from './components/OfficeSettingsModal';
@@ -29,6 +33,12 @@ import {
   uploadLocalEntriesToCloud,
 } from './services/firestoreRegisterService';
 import {
+  clearLocalSession,
+  enterGuestSession,
+  getActiveSession,
+  updateAccountInstituteMetadata,
+} from './services/localAuthService';
+import {
   createLocalEntry,
   deleteLocalEntry,
   getLocalEntries,
@@ -44,6 +54,7 @@ import {
   ActiveTab,
   AppLanguage,
   DEFAULT_OFFICE_SETTINGS,
+  LocalUserAccount,
   OfficeSettings,
   RegisterEntry,
   RegisterEntryInput,
@@ -61,11 +72,25 @@ function DispatchRegisterApp() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('dispatch');
   const [reportType, setReportType] = useState<RegisterType>('dispatch');
 
-  const [cloudUser, setCloudUser] = useState<User | null>(null);
-  const [storageMode, setStorageMode] = useState<StorageMode>('local');
+  // Local ID / Guest Session state
+  const [localSession, setLocalSession] = useState<
+    { mode: 'account'; account: LocalUserAccount } | { mode: 'guest' } | null
+  >(() => getActiveSession());
 
-  const [localSettings, setLocalSettings] = useState<OfficeSettings>(() => getLocalSettings());
-  const [localEntries, setLocalEntries] = useState<RegisterEntry[]>(() => getLocalEntries());
+  // Firebase Cloud Auth state
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [authInitialized, setAuthInitialized] = useState(false);
+
+  const storageMode: StorageMode = cloudUser ? 'cloud' : 'local';
+  const activeLocalAccountId =
+    localSession?.mode === 'account' ? localSession.account.id : 'guest';
+
+  const [localSettings, setLocalSettings] = useState<OfficeSettings>(() =>
+    getLocalSettings(activeLocalAccountId)
+  );
+  const [localEntries, setLocalEntries] = useState<RegisterEntry[]>(() =>
+    getLocalEntries(activeLocalAccountId)
+  );
 
   const [cloudSettings, setCloudSettings] = useState<OfficeSettings | null>(null);
   const [cloudEntries, setCloudEntries] = useState<RegisterEntry[]>([]);
@@ -82,17 +107,23 @@ function DispatchRegisterApp() {
   const [signingEntry, setSigningEntry] = useState<RegisterEntry | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
+  // Sync local storage state whenever activeLocalAccountId changes
+  useEffect(() => {
+    setLocalSettings(getLocalSettings(activeLocalAccountId));
+    setLocalEntries(getLocalEntries(activeLocalAccountId));
+  }, [activeLocalAccountId]);
+
   // Listen to Firebase Auth (optional Cloud Sync)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       setCloudUser(user);
-      setStorageMode(user ? 'cloud' : 'local');
+      setAuthInitialized(true);
       setSyncError(null);
     });
     return () => unsub();
   }, []);
 
-  // Subscribe to Firestore when signed in
+  // Subscribe to Firestore when signed in with Google
   useEffect(() => {
     if (!cloudUser) {
       setCloudSettings(null);
@@ -197,9 +228,11 @@ function DispatchRegisterApp() {
       }
     } else {
       if (editingId) {
-        setLocalEntries(updateLocalEntry(editingId, input, activeSettings));
+        setLocalEntries(
+          updateLocalEntry(editingId, input, activeSettings, activeLocalAccountId)
+        );
       } else {
-        const res = createLocalEntry(input, activeSettings);
+        const res = createLocalEntry(input, activeSettings, activeLocalAccountId);
         setLocalEntries(res.entries);
       }
     }
@@ -220,7 +253,14 @@ function DispatchRegisterApp() {
         target?.assignedTo || ''
       );
     } else {
-      setLocalEntries(saveLocalReceivingSignature(entryId, receivedBy, signatureDataUrl));
+      setLocalEntries(
+        saveLocalReceivingSignature(
+          entryId,
+          receivedBy,
+          signatureDataUrl,
+          activeLocalAccountId
+        )
+      );
     }
   };
 
@@ -228,7 +268,7 @@ function DispatchRegisterApp() {
     if (storageMode === 'cloud' && cloudUser) {
       await deleteCloudEntry(entryId);
     } else {
-      setLocalEntries(deleteLocalEntry(entryId));
+      setLocalEntries(deleteLocalEntry(entryId, activeLocalAccountId));
     }
   };
 
@@ -236,7 +276,23 @@ function DispatchRegisterApp() {
     if (storageMode === 'cloud' && cloudUser) {
       await saveCloudOfficeSettings(cloudUser.uid, next);
     } else {
-      setLocalSettings(saveLocalSettings(next));
+      const saved = saveLocalSettings(next, activeLocalAccountId);
+      setLocalSettings(saved);
+      if (localSession?.mode === 'account') {
+        updateAccountInstituteMetadata(
+          localSession.account.id,
+          saved.officeName,
+          saved.officeAddress
+        );
+        setLocalSession({
+          mode: 'account',
+          account: {
+            ...localSession.account,
+            instituteName: saved.officeName,
+            officeAddress: saved.officeAddress,
+          },
+        });
+      }
     }
   };
 
@@ -246,6 +302,14 @@ function DispatchRegisterApp() {
 
   const handleGoogleSignOut = async () => {
     await signOut(auth);
+  };
+
+  const handleFullSignOut = async () => {
+    if (cloudUser) {
+      await signOut(auth);
+    }
+    clearLocalSession();
+    setLocalSession(null);
   };
 
   const handleSyncLocalToCloud = async (): Promise<number> => {
@@ -269,11 +333,44 @@ function DispatchRegisterApp() {
       return uploaded;
     }
     const beforeCount = localEntries.length;
-    const res = importLocalBackupData(importedEntries, importedSettings);
+    const res = importLocalBackupData(
+      importedEntries,
+      importedSettings,
+      activeLocalAccountId
+    );
     setLocalEntries(res.entries);
     setLocalSettings(res.settings);
     return Math.max(0, res.entries.length - beforeCount);
   };
+
+  // Show Auth Screen (Create ID / Sign In) when not signed in
+  if (!cloudUser && !localSession) {
+    if (!authInitialized && typeof window === 'undefined') {
+      return null;
+    }
+    return (
+      <AuthScreen
+        lang={lang}
+        onToggleLang={handleToggleLang}
+        onSignedInLocal={(account) => {
+          setLocalSession({ mode: 'account', account });
+        }}
+        onContinueGuest={() => {
+          enterGuestSession();
+          setLocalSession({ mode: 'guest' });
+        }}
+        onGoogleSignIn={handleGoogleSignIn}
+      />
+    );
+  }
+
+  const signedInUserLabel = cloudUser
+    ? cloudUser.displayName || cloudUser.email || 'Google User'
+    : localSession?.mode === 'account'
+      ? `${localSession.account.fullName} (@${localSession.account.userId})`
+      : lang === 'hi'
+        ? 'गेस्ट मोड'
+        : 'Guest Mode';
 
   const navItems: {
     id: ActiveTab;
@@ -320,18 +417,23 @@ function DispatchRegisterApp() {
             <FileText className="w-4 h-4" />
           </div>
           <div className="min-w-0">
-            <div className="text-sm sm:text-base font-bold text-slate-900 truncate">
-              {activeSettings.officeName}
-            </div>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              title={
+                lang === 'hi'
+                  ? 'इंस्टिट्यूट या ऑफिस का नाम बदलें'
+                  : 'Edit Institute or Office Name'
+              }
+              className="group flex items-center gap-1.5 text-left min-w-0 max-w-full cursor-pointer"
+            >
+              <span className="text-sm sm:text-base font-bold text-slate-900 truncate group-hover:text-[#1e3a5f]">
+                {activeSettings.officeName}
+              </span>
+              <Pencil className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#1e3a5f] shrink-0" />
+            </button>
             <div className="text-[11px] text-slate-500 font-mono-tabular truncate">
-              {lang === 'hi' ? 'वर्ष' : 'FY'} {selectedFY} ·{' '}
-              {storageMode === 'cloud'
-                ? lang === 'hi'
-                  ? 'क्लाउड सिंक'
-                  : 'Cloud Sync'
-                : lang === 'hi'
-                  ? 'डिवाइस सेव (फ्री)'
-                  : 'Local Free'}
+              {lang === 'hi' ? 'वर्ष' : 'FY'} {selectedFY} · {signedInUserLabel}
             </div>
           </div>
         </div>
@@ -351,9 +453,22 @@ function DispatchRegisterApp() {
             type="button"
             onClick={() => setSettingsOpen(true)}
             aria-label="Settings"
+            title={
+              lang === 'hi' ? 'इंस्टिट्यूट नाम व सेटिंग' : 'Institute Name & Settings'
+            }
             className="p-2 min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer"
           >
             <Settings className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleFullSignOut()}
+            aria-label="Sign Out"
+            title={lang === 'hi' ? 'साइन आउट / आईडी बदलें' : 'Sign Out / Switch ID'}
+            className="p-2 min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-700 bg-slate-100 hover:bg-red-50 hover:text-red-700 rounded-xl cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
           </button>
 
           <button
@@ -375,6 +490,31 @@ function DispatchRegisterApp() {
       <div className="flex-1 max-w-7xl w-full mx-auto flex flex-col lg:flex-row gap-5 px-3 sm:px-6 pt-4 pb-24 lg:pb-8">
         {/* Desktop Sidebar */}
         <aside className="no-print hidden lg:flex lg:flex-col lg:w-60 shrink-0 gap-3">
+          {/* Institute / Office Card */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2">
+            <div className="flex items-start gap-2">
+              <Building2 className="w-4 h-4 text-[#1e3a5f] shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900 leading-snug">
+                  {activeSettings.officeName}
+                </div>
+                {activeSettings.officeAddress && (
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    {activeSettings.officeAddress}
+                  </div>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#1e3a5f] bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              {lang === 'hi' ? 'इंस्टिट्यूट / ऑफिस नाम बदलें' : 'Edit Institute / Office'}
+            </button>
+          </div>
+
           <nav className="bg-white border border-slate-200 rounded-2xl p-2 space-y-1">
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -436,6 +576,31 @@ function DispatchRegisterApp() {
 
         {/* Active Workspace */}
         <main className="flex-1 min-w-0">
+          {/* Mobile Quick Institute Name Bar (< lg) */}
+          <div className="no-print lg:hidden mb-3 bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Building2 className="w-4 h-4 text-[#1e3a5f] shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900 truncate">
+                  {activeSettings.officeName}
+                </div>
+                {activeSettings.officeAddress && (
+                  <div className="text-[11px] text-slate-500 truncate">
+                    {activeSettings.officeAddress}
+                  </div>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] text-xs font-semibold text-[#1e3a5f] bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+            >
+              <Pencil className="w-3 h-3" />
+              {lang === 'hi' ? 'नाम बदलें' : 'Edit'}
+            </button>
+          </div>
+
           {syncError && (
             <div className="no-print mb-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-xl px-4 py-2.5">
               {syncError}

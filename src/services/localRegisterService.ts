@@ -16,9 +16,21 @@ import {
   sanitizeString,
 } from '../utils/registerUtils';
 
-const SETTINGS_KEY = 'dispatch_reg_office_settings_v1';
-const ENTRIES_KEY = 'dispatch_reg_entries_v1';
+const BASE_SETTINGS_KEY = 'dispatch_reg_office_settings_v1';
+const BASE_ENTRIES_KEY = 'dispatch_reg_entries_v1';
 const LANG_KEY = 'dispatch_reg_lang_v1';
+
+function getSettingsKey(accountId = 'guest'): string {
+  return accountId && accountId !== 'guest'
+    ? `${BASE_SETTINGS_KEY}__${accountId}`
+    : BASE_SETTINGS_KEY;
+}
+
+function getEntriesKey(accountId = 'guest'): string {
+  return accountId && accountId !== 'guest'
+    ? `${BASE_ENTRIES_KEY}__${accountId}`
+    : BASE_ENTRIES_KEY;
+}
 
 export function getStoredLanguage(): AppLanguage {
   try {
@@ -37,14 +49,16 @@ export function setStoredLanguage(lang: AppLanguage): void {
   }
 }
 
-export function getLocalSettings(): OfficeSettings {
+export function getLocalSettings(accountId = 'guest'): OfficeSettings {
   try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { ...DEFAULT_OFFICE_SETTINGS };
+    const raw = localStorage.getItem(getSettingsKey(accountId));
+    if (!raw) return { ...DEFAULT_OFFICE_SETTINGS, uid: accountId || 'local-user' };
     const parsed = JSON.parse(raw) as Partial<OfficeSettings>;
     return {
-      uid: 'local-user',
-      officeName: sanitizeString(parsed.officeName, BLUEPRINT_LIMITS.OFFICE_NAME_MAX) || DEFAULT_OFFICE_SETTINGS.officeName,
+      uid: accountId || 'local-user',
+      officeName:
+        sanitizeString(parsed.officeName, BLUEPRINT_LIMITS.OFFICE_NAME_MAX) ||
+        DEFAULT_OFFICE_SETTINGS.officeName,
       officeAddress: sanitizeString(parsed.officeAddress, BLUEPRINT_LIMITS.OFFICE_ADDRESS_MAX),
       dispatchPrefix: sanitizeString(parsed.dispatchPrefix, BLUEPRINT_LIMITS.PREFIX_MAX) || 'DSP',
       receiptPrefix: sanitizeString(parsed.receiptPrefix, BLUEPRINT_LIMITS.PREFIX_MAX) || 'RCP',
@@ -53,15 +67,20 @@ export function getLocalSettings(): OfficeSettings {
       updatedAt: parsed.updatedAt || new Date().toISOString(),
     };
   } catch {
-    return { ...DEFAULT_OFFICE_SETTINGS };
+    return { ...DEFAULT_OFFICE_SETTINGS, uid: accountId || 'local-user' };
   }
 }
 
-export function saveLocalSettings(next: OfficeSettings): OfficeSettings {
+export function saveLocalSettings(
+  next: OfficeSettings,
+  accountId = 'guest'
+): OfficeSettings {
   const now = new Date().toISOString();
   const clean: OfficeSettings = {
-    uid: 'local-user',
-    officeName: sanitizeString(next.officeName, BLUEPRINT_LIMITS.OFFICE_NAME_MAX) || DEFAULT_OFFICE_SETTINGS.officeName,
+    uid: accountId || 'local-user',
+    officeName:
+      sanitizeString(next.officeName, BLUEPRINT_LIMITS.OFFICE_NAME_MAX) ||
+      DEFAULT_OFFICE_SETTINGS.officeName,
     officeAddress: sanitizeString(next.officeAddress, BLUEPRINT_LIMITS.OFFICE_ADDRESS_MAX),
     dispatchPrefix: sanitizeString(next.dispatchPrefix, BLUEPRINT_LIMITS.PREFIX_MAX) || 'DSP',
     receiptPrefix: sanitizeString(next.receiptPrefix, BLUEPRINT_LIMITS.PREFIX_MAX) || 'RCP',
@@ -70,16 +89,16 @@ export function saveLocalSettings(next: OfficeSettings): OfficeSettings {
     updatedAt: now,
   };
   try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(clean));
+    localStorage.setItem(getSettingsKey(accountId), JSON.stringify(clean));
   } catch {
     // Ignore storage quota errors
   }
   return clean;
 }
 
-export function getLocalEntries(): RegisterEntry[] {
+export function getLocalEntries(accountId = 'guest'): RegisterEntry[] {
   try {
-    const raw = localStorage.getItem(ENTRIES_KEY);
+    const raw = localStorage.getItem(getEntriesKey(accountId));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -89,9 +108,9 @@ export function getLocalEntries(): RegisterEntry[] {
   }
 }
 
-function persistLocalEntries(entries: RegisterEntry[]): void {
+function persistLocalEntries(entries: RegisterEntry[], accountId = 'guest'): void {
   try {
-    localStorage.setItem(ENTRIES_KEY, JSON.stringify(entries));
+    localStorage.setItem(getEntriesKey(accountId), JSON.stringify(entries));
   } catch {
     // Ignore storage quota errors
   }
@@ -99,9 +118,10 @@ function persistLocalEntries(entries: RegisterEntry[]): void {
 
 export function createLocalEntry(
   input: RegisterEntryInput,
-  settings: OfficeSettings
+  settings: OfficeSettings,
+  accountId = 'guest'
 ): { entries: RegisterEntry[]; created: RegisterEntry } {
-  const current = getLocalEntries();
+  const current = getLocalEntries(accountId);
   const entryDate = BLUEPRINT_LIMITS.ENTRY_DATE_PATTERN.test(input.entryDate)
     ? input.entryDate
     : new Date().toISOString().slice(0, 10);
@@ -126,7 +146,7 @@ export function createLocalEntry(
 
   const created: RegisterEntry = {
     id: generateEntryId(input.registerType),
-    ownerId: 'local-user',
+    ownerId: accountId || 'local-user',
     registerType: input.registerType,
     financialYear,
     seqNumber,
@@ -150,16 +170,17 @@ export function createLocalEntry(
   };
 
   const next = [created, ...current];
-  persistLocalEntries(next);
+  persistLocalEntries(next, accountId);
   return { entries: next, created };
 }
 
 export function updateLocalEntry(
   entryId: string,
   input: RegisterEntryInput,
-  settings: OfficeSettings
+  settings: OfficeSettings,
+  accountId = 'guest'
 ): RegisterEntry[] {
-  const current = getLocalEntries();
+  const current = getLocalEntries(accountId);
   const existing = current.find((e) => e.id === entryId);
   if (!existing) return current;
 
@@ -221,16 +242,17 @@ export function updateLocalEntry(
   };
 
   const next = current.map((e) => (e.id === entryId ? updated : e));
-  persistLocalEntries(next);
+  persistLocalEntries(next, accountId);
   return next;
 }
 
 export function saveLocalReceivingSignature(
   entryId: string,
   receivedBy: string,
-  signatureDataUrl: string
+  signatureDataUrl: string,
+  accountId = 'guest'
 ): RegisterEntry[] {
-  const current = getLocalEntries();
+  const current = getLocalEntries(accountId);
   const now = new Date().toISOString();
   const cleanSig = sanitizeSignatureDataUrl(signatureDataUrl);
   const cleanReceiver = sanitizeString(receivedBy, BLUEPRINT_LIMITS.RECEIVED_BY_MAX);
@@ -247,22 +269,23 @@ export function saveLocalReceivingSignature(
     };
   });
 
-  persistLocalEntries(next);
+  persistLocalEntries(next, accountId);
   return next;
 }
 
-export function deleteLocalEntry(entryId: string): RegisterEntry[] {
-  const current = getLocalEntries();
+export function deleteLocalEntry(entryId: string, accountId = 'guest'): RegisterEntry[] {
+  const current = getLocalEntries(accountId);
   const next = current.filter((e) => e.id !== entryId);
-  persistLocalEntries(next);
+  persistLocalEntries(next, accountId);
   return next;
 }
 
 export function importLocalBackupData(
   entries: RegisterEntry[],
-  settings?: OfficeSettings
+  settings?: OfficeSettings,
+  accountId = 'guest'
 ): { entries: RegisterEntry[]; settings: OfficeSettings } {
-  const current = getLocalEntries();
+  const current = getLocalEntries(accountId);
   const existingIds = new Set(current.map((e) => e.id));
   const merged = [...current];
 
@@ -270,7 +293,7 @@ export function importLocalBackupData(
     if (!item || typeof item !== 'object' || !item.id || existingIds.has(item.id)) continue;
     merged.push({
       id: sanitizeString(item.id, BLUEPRINT_LIMITS.ID_MAX) || generateEntryId(item.registerType || 'reg'),
-      ownerId: 'local-user',
+      ownerId: accountId || 'local-user',
       registerType:
         item.registerType === 'receipt' || item.registerType === 'sr'
           ? item.registerType
@@ -302,7 +325,9 @@ export function importLocalBackupData(
     existingIds.add(item.id);
   }
 
-  persistLocalEntries(merged);
-  const nextSettings = settings ? saveLocalSettings(settings) : getLocalSettings();
+  persistLocalEntries(merged, accountId);
+  const nextSettings = settings
+    ? saveLocalSettings(settings, accountId)
+    : getLocalSettings(accountId);
   return { entries: merged, settings: nextSettings };
 }

@@ -103,3 +103,21 @@ export const DEFAULT_OFFICE_SETTINGS: OfficeSettings = {
   receiptPrefix: 'RCP',
   srPrefix: 'SR',
 };
+
+export interface LocalUserAccount {
+  id: string;
+  userId: string;
+  fullName: string;
+  instituteName: string;
+  officeAddress: string;
+  passwordHash: string;
+  salt: string;
+  createdAt: string;
+}
+
+export interface LocalAccountSummary {
+  id: string;
+  userId: string;
+  fullName: string;
+  instituteName: string;
+}
